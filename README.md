@@ -31,6 +31,8 @@ Every outbound message carries the assistant signature.
 
 To tag someone in `chat_send` or `channel_send`, write `@[Display Name]` in the text, e.g. `cc @[Martin Nedbal]`. It becomes a real Teams mention that notifies the person; a plain `@Name` is only text. The person is looked up among the members of the chat being written to, then of all your chats, then your relevant people (`/me/people`), so no extra permission is needed. Case and accents don't matter. A name that matches nobody, or two different people, stops the send with nothing posted. `channel_send` also takes `reply_to` (the id of an opening post) to answer in a thread instead of starting a new one.
 
+Both send tools take `images`: a list of local image files (png, jpg, gif or webp, up to 3 MB in all). They are shown inline after the text, as Teams shows a pasted screenshot, not as attachments. A missing file or another format stops the send with nothing posted.
+
 ## Install
 
 Needs Node 18 or newer.

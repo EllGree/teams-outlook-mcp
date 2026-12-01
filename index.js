@@ -7,6 +7,7 @@ import { getAccessToken, graphGet, graphGetBinary, graphPost } from "./lib/graph
 import { partitionTools, scopesFromToken } from "./lib/scopes.js";
 import { describeChat, hostedImageUrls, listChats, quotedMessage, resolveChat } from "./lib/chats.js";
 import { appendSignatureHtml, appendSignatureText, htmlToText, textToHtml } from "./lib/html.js";
+import { inlineImages, readImages } from "./lib/images.js";
 import { READ_ONLY } from "./lib/config.js";
 import { mentionNames, resolveMentions, withMentionPlaceholders } from "./lib/mentions.js";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -212,22 +213,25 @@ async function toolChatFile(token, { chat_id, chat_name, message_id, index = 0 }
 
 // The body of a message to send: the text as Teams HTML with the signature, and, when the text
 // tags people as @[Display Name], real mentions. Resolving happens before anything is posted, so
-// a name that matches nobody stops the send instead of going out as plain text.
-async function messageBody(token, text, { chatId } = {}) {
+// a name that matches nobody stops the send instead of going out as plain text. Images (local file
+// paths) go inline after the text, before the signature; they are read before anything is posted.
+async function messageBody(token, text, { chatId, images } = {}) {
+  const pictures = inlineImages(readImages(images));
   const names = mentionNames(text);
   const people = await resolveMentions(token, names, { chatId });
   const { text: placeheld, fill, mentions } = withMentionPlaceholders(text, people);
-  const payload = { body: { contentType: "html", content: appendSignatureHtml(fill(textToHtml(placeheld))) } };
+  const payload = { body: { contentType: "html", content: appendSignatureHtml(fill(textToHtml(placeheld)) + pictures.html) } };
   if (mentions.length) payload.mentions = mentions;
+  if (pictures.hostedContents.length) payload.hostedContents = pictures.hostedContents;
   return { payload, tagged: mentions.map((m) => m.mentionText) };
 }
 
-async function toolChatSend(token, { chat_id, chat_name, text }) {
+async function toolChatSend(token, { chat_id, chat_name, text, images }) {
   if (!text) throw new Error("text is required");
   const id = await chatIdFrom(token, { chat_id, chat_name });
-  const { payload, tagged } = await messageBody(token, text, { chatId: id });
+  const { payload, tagged } = await messageBody(token, text, { chatId: id, images });
   const res = await graphPost(token, `/chats/${encodeURIComponent(id)}/messages`, payload);
-  return { sent: true, chat_id: id, message_id: res?.id, tagged: tagged.length ? tagged : undefined };
+  return { sent: true, chat_id: id, message_id: res?.id, tagged: tagged.length ? tagged : undefined, images: images?.length || undefined };
 }
 
 // ---- teams and channels ----
@@ -355,15 +359,15 @@ async function toolChannelFile(token, { team_id, channel_id, message_id, parent_
   return sharedFileResult(token, await graphGet(token, path), index);
 }
 
-async function toolChannelSend(token, { team_id, channel_id, text, reply_to }) {
+async function toolChannelSend(token, { team_id, channel_id, text, reply_to, images }) {
   if (!team_id || !channel_id) throw new Error("team_id and channel_id are required");
   if (!text) throw new Error("text is required");
   const base = `/teams/${encodeURIComponent(team_id)}/channels/${encodeURIComponent(channel_id)}/messages`;
   // A reply goes under its opening post; without reply_to this starts a new thread.
   const path = reply_to ? `${base}/${encodeURIComponent(reply_to)}/replies` : base;
-  const { payload, tagged } = await messageBody(token, text);
+  const { payload, tagged } = await messageBody(token, text, { images });
   const res = await graphPost(token, path, payload);
-  return { sent: true, message_id: res?.id, reply_to: reply_to || undefined, tagged: tagged.length ? tagged : undefined };
+  return { sent: true, message_id: res?.id, reply_to: reply_to || undefined, tagged: tagged.length ? tagged : undefined, images: images?.length || undefined };
 }
 
 // ---- tool table ----
@@ -488,6 +492,7 @@ const TOOLS = [
         chat_id: { type: "string" },
         chat_name: { type: "string" },
         text: { type: "string", description: "Message text. @[Display Name] tags a person." },
+        images: { type: "array", items: { type: "string" }, description: "Local image files (png, jpg, gif, webp; 3 MB in all) shown inline after the text." },
       },
       required: ["text"],
     },
@@ -577,6 +582,7 @@ const TOOLS = [
         team_id: { type: "string" },
         channel_id: { type: "string" },
         text: { type: "string", description: "Message text. @[Display Name] tags a person." },
+        images: { type: "array", items: { type: "string" }, description: "Local image files (png, jpg, gif, webp; 3 MB in all) shown inline after the text." },
         reply_to: { type: "string", description: "Id of the opening post to reply under (from channel_messages)" },
       },
       required: ["team_id", "channel_id", "text"],
