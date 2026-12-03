@@ -27,7 +27,7 @@ A file dropped into a chat or channel is not an inline image: Teams uploads it t
 
 Chats are addressed by `chat_id` or by `chat_name`: a group chat by its topic, a one-to-one by the other person. A name matching several chats refuses rather than guesses, because a send cannot be taken back.
 
-Every outbound message carries the assistant signature.
+Every outbound message carries the assistant signature by default. `mail_send`, `chat_send` and `channel_send` take `signature: false` to leave it out of one message: for a message the user wants to go out as their own.
 
 To tag someone in `chat_send` or `channel_send`, write `@[Display Name]` in the text, e.g. `cc @[Martin Nedbal]`. It becomes a real Teams mention that notifies the person; a plain `@Name` is only text. The person is looked up among the members of the chat being written to, then of all your chats, then your relevant people (`/me/people`), so no extra permission is needed. Case and accents don't matter. A name that matches nobody, or two different people, stops the send with nothing posted. `channel_send` also takes `reply_to` (the id of an opening post) to answer in a thread instead of starting a new one.
 

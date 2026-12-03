@@ -141,7 +141,7 @@ async function toolMailAttachment(token, { message_id, attachment_id, name }) {
   return imageOrText(hit.name, Buffer.from(hit.contentBytes, "base64"), hit.contentType || "application/octet-stream");
 }
 
-async function toolMailSend(token, { to, cc, subject, body }) {
+async function toolMailSend(token, { to, cc, subject, body, signature = true }) {
   if (!to) throw new Error("to is required");
   if (!subject) throw new Error("subject is required");
   if (!body) throw new Error("body is required");
@@ -150,7 +150,7 @@ async function toolMailSend(token, { to, cc, subject, body }) {
   await graphPost(token, "/me/sendMail", {
     message: {
       subject,
-      body: { contentType: "Text", content: appendSignatureText(body) },
+      body: { contentType: "Text", content: signature === false ? String(body) : appendSignatureText(body) },
       toRecipients: addresses(to),
       ccRecipients: cc ? addresses(cc) : [],
     },
@@ -215,21 +215,22 @@ async function toolChatFile(token, { chat_id, chat_name, message_id, index = 0 }
 // tags people as @[Display Name], real mentions. Resolving happens before anything is posted, so
 // a name that matches nobody stops the send instead of going out as plain text. Images (local file
 // paths) go inline after the text, before the signature; they are read before anything is posted.
-async function messageBody(token, text, { chatId, images } = {}) {
+async function messageBody(token, text, { chatId, images, signature = true } = {}) {
   const pictures = inlineImages(readImages(images));
   const names = mentionNames(text);
   const people = await resolveMentions(token, names, { chatId });
   const { text: placeheld, fill, mentions } = withMentionPlaceholders(text, people);
-  const payload = { body: { contentType: "html", content: appendSignatureHtml(fill(textToHtml(placeheld)) + pictures.html) } };
+  const html = fill(textToHtml(placeheld)) + pictures.html;
+  const payload = { body: { contentType: "html", content: signature === false ? html : appendSignatureHtml(html) } };
   if (mentions.length) payload.mentions = mentions;
   if (pictures.hostedContents.length) payload.hostedContents = pictures.hostedContents;
   return { payload, tagged: mentions.map((m) => m.mentionText) };
 }
 
-async function toolChatSend(token, { chat_id, chat_name, text, images }) {
+async function toolChatSend(token, { chat_id, chat_name, text, images, signature }) {
   if (!text) throw new Error("text is required");
   const id = await chatIdFrom(token, { chat_id, chat_name });
-  const { payload, tagged } = await messageBody(token, text, { chatId: id, images });
+  const { payload, tagged } = await messageBody(token, text, { chatId: id, images, signature });
   const res = await graphPost(token, `/chats/${encodeURIComponent(id)}/messages`, payload);
   return { sent: true, chat_id: id, message_id: res?.id, tagged: tagged.length ? tagged : undefined, images: images?.length || undefined };
 }
@@ -359,13 +360,13 @@ async function toolChannelFile(token, { team_id, channel_id, message_id, parent_
   return sharedFileResult(token, await graphGet(token, path), index);
 }
 
-async function toolChannelSend(token, { team_id, channel_id, text, reply_to, images }) {
+async function toolChannelSend(token, { team_id, channel_id, text, reply_to, images, signature }) {
   if (!team_id || !channel_id) throw new Error("team_id and channel_id are required");
   if (!text) throw new Error("text is required");
   const base = `/teams/${encodeURIComponent(team_id)}/channels/${encodeURIComponent(channel_id)}/messages`;
   // A reply goes under its opening post; without reply_to this starts a new thread.
   const path = reply_to ? `${base}/${encodeURIComponent(reply_to)}/replies` : base;
-  const { payload, tagged } = await messageBody(token, text, { images });
+  const { payload, tagged } = await messageBody(token, text, { images, signature });
   const res = await graphPost(token, path, payload);
   return { sent: true, message_id: res?.id, reply_to: reply_to || undefined, tagged: tagged.length ? tagged : undefined, images: images?.length || undefined };
 }
@@ -422,7 +423,7 @@ const TOOLS = [
     name: "mail_send",
     scopes: ["Mail.Send"],
     writes: true,
-    description: "Send mail as the signed-in user. The assistant signature is appended.",
+    description: "Send mail as the signed-in user. The assistant signature is appended unless signature is false.",
     inputSchema: {
       type: "object",
       properties: {
@@ -430,6 +431,7 @@ const TOOLS = [
         cc: { type: "string" },
         subject: { type: "string" },
         body: { type: "string" },
+        signature: { type: "boolean", default: true, description: "Append the assistant signature. false only when Grygoriy asked for this message to go without it." },
       },
       required: ["to", "subject", "body"],
     },
@@ -485,7 +487,7 @@ const TOOLS = [
     scopes: ["ChatMessage.Send"],
     writes: true,
     description:
-      "Post into a chat, addressed by chat_id or chat_name. The assistant signature is appended. Tag a person with @[Display Name] in the text: it becomes a real mention that notifies them; a plain @Name does not. A name that matches nobody refuses the send.",
+      "Post into a chat, addressed by chat_id or chat_name. The assistant signature is appended unless signature is false. Tag a person with @[Display Name] in the text: it becomes a real mention that notifies them; a plain @Name does not. A name that matches nobody refuses the send.",
     inputSchema: {
       type: "object",
       properties: {
@@ -493,6 +495,7 @@ const TOOLS = [
         chat_name: { type: "string" },
         text: { type: "string", description: "Message text. @[Display Name] tags a person." },
         images: { type: "array", items: { type: "string" }, description: "Local image files (png, jpg, gif, webp; 3 MB in all) shown inline after the text." },
+        signature: { type: "boolean", default: true, description: "Append the assistant signature. false only when Grygoriy asked for this message to go without it." },
       },
       required: ["text"],
     },
@@ -575,7 +578,7 @@ const TOOLS = [
     scopes: ["ChannelMessage.Send"],
     writes: true,
     description:
-      "Post into a channel, as a new thread or, with reply_to, as a reply under an existing post. The assistant signature is appended. Tag a person with @[Display Name] in the text: it becomes a real mention that notifies them; a plain @Name does not. A name that matches nobody refuses the send.",
+      "Post into a channel, as a new thread or, with reply_to, as a reply under an existing post. The assistant signature is appended unless signature is false. Tag a person with @[Display Name] in the text: it becomes a real mention that notifies them; a plain @Name does not. A name that matches nobody refuses the send.",
     inputSchema: {
       type: "object",
       properties: {
@@ -584,6 +587,7 @@ const TOOLS = [
         text: { type: "string", description: "Message text. @[Display Name] tags a person." },
         images: { type: "array", items: { type: "string" }, description: "Local image files (png, jpg, gif, webp; 3 MB in all) shown inline after the text." },
         reply_to: { type: "string", description: "Id of the opening post to reply under (from channel_messages)" },
+        signature: { type: "boolean", default: true, description: "Append the assistant signature. false only when Grygoriy asked for this message to go without it." },
       },
       required: ["team_id", "channel_id", "text"],
     },
