@@ -8,6 +8,7 @@ import { partitionTools, scopesFromToken } from "./lib/scopes.js";
 import { describeChat, hostedImageUrls, listChats, quotedMessage, resolveChat } from "./lib/chats.js";
 import { appendSignatureHtml, appendSignatureText, htmlToText, textToHtml } from "./lib/html.js";
 import { inlineImages, readImages } from "./lib/images.js";
+import { fileAttachments, readAttachments } from "./lib/attachments.js";
 import { READ_ONLY } from "./lib/config.js";
 import { mentionNames, resolveMentions, withMentionPlaceholders } from "./lib/mentions.js";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -141,22 +142,25 @@ async function toolMailAttachment(token, { message_id, attachment_id, name }) {
   return imageOrText(hit.name, Buffer.from(hit.contentBytes, "base64"), hit.contentType || "application/octet-stream");
 }
 
-async function toolMailSend(token, { to, cc, subject, body, signature = true }) {
+async function toolMailSend(token, { to, cc, subject, body, signature = true, attachments }) {
   if (!to) throw new Error("to is required");
   if (!subject) throw new Error("subject is required");
   if (!body) throw new Error("body is required");
   const addresses = (v) =>
     (Array.isArray(v) ? v : String(v).split(",")).map((s) => String(s).trim()).filter(Boolean).map((address) => ({ emailAddress: { address } }));
+  // Read and check every file before anything is sent: a bad path stops the send with nothing out.
+  const files = fileAttachments(readAttachments(attachments));
   await graphPost(token, "/me/sendMail", {
     message: {
       subject,
       body: { contentType: "Text", content: signature === false ? String(body) : appendSignatureText(body) },
       toRecipients: addresses(to),
       ccRecipients: cc ? addresses(cc) : [],
+      ...(files.length ? { attachments: files } : {}),
     },
     saveToSentItems: true,
   });
-  return { sent: true, to, subject };
+  return { sent: true, to, subject, attachments: files.map((f) => f.name) };
 }
 
 // ---- chats ----
@@ -432,6 +436,11 @@ const TOOLS = [
         subject: { type: "string" },
         body: { type: "string" },
         signature: { type: "boolean", default: true, description: "Append the assistant signature. false only when Grygoriy asked for this message to go without it." },
+        attachments: {
+          type: "array",
+          items: { type: "string" },
+          description: "Local file paths to attach (any type, up to 3 MB in all). A missing file stops the send with nothing sent.",
+        },
       },
       required: ["to", "subject", "body"],
     },

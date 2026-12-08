@@ -33,6 +33,8 @@ To tag someone in `chat_send` or `channel_send`, write `@[Display Name]` in the 
 
 Both send tools take `images`: a list of local image files (png, jpg, gif or webp, up to 3 MB in all). They are shown inline after the text, as Teams shows a pasted screenshot, not as attachments. A missing file or another format stops the send with nothing posted.
 
+`mail_send` takes `attachments`: a list of local file paths of any type, attached as ordinary mail attachments, up to 3 MB in all (Graph refuses a sendMail request much above 4 MB, and base64 grows the bytes by a third; bigger files would need an upload session). A missing file stops the send with nothing sent.
+
 ## Install
 
 Needs Node 18 or newer.
