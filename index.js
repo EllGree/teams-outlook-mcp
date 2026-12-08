@@ -142,18 +142,29 @@ async function toolMailAttachment(token, { message_id, attachment_id, name }) {
   return imageOrText(hit.name, Buffer.from(hit.contentBytes, "base64"), hit.contentType || "application/octet-stream");
 }
 
-async function toolMailSend(token, { to, cc, subject, body, signature = true, attachments }) {
-  if (!to) throw new Error("to is required");
-  if (!subject) throw new Error("subject is required");
+async function toolMailSend(token, { to, cc, subject, body, signature = true, attachments, reply_to }) {
   if (!body) throw new Error("body is required");
+  if (!reply_to && !to) throw new Error("to is required");
+  if (!reply_to && !subject) throw new Error("subject is required");
   const addresses = (v) =>
     (Array.isArray(v) ? v : String(v).split(",")).map((s) => String(s).trim()).filter(Boolean).map((address) => ({ emailAddress: { address } }));
   // Read and check every file before anything is sent: a bad path stops the send with nothing out.
   const files = fileAttachments(readAttachments(attachments));
+  const text = signature === false ? String(body) : appendSignatureText(body);
+  if (reply_to) {
+    // A reply stays in the thread: Graph keeps the subject ("RE: ...") and quotes the original
+    // under the comment. It goes to the original sender unless to/cc are given.
+    const message = {};
+    if (to) message.toRecipients = addresses(to);
+    if (cc) message.ccRecipients = addresses(cc);
+    if (files.length) message.attachments = files;
+    await graphPost(token, `/me/messages/${encodeURIComponent(reply_to)}/reply`, { message, comment: text });
+    return { sent: true, reply_to, to: to || "original sender", attachments: files.map((f) => f.name) };
+  }
   await graphPost(token, "/me/sendMail", {
     message: {
       subject,
-      body: { contentType: "Text", content: signature === false ? String(body) : appendSignatureText(body) },
+      body: { contentType: "Text", content: text },
       toRecipients: addresses(to),
       ccRecipients: cc ? addresses(cc) : [],
       ...(files.length ? { attachments: files } : {}),
@@ -441,8 +452,13 @@ const TOOLS = [
           items: { type: "string" },
           description: "Local file paths to attach (any type, up to 3 MB in all). A missing file stops the send with nothing sent.",
         },
+        reply_to: {
+          type: "string",
+          description:
+            "Id of a message to reply to, in its thread: the subject stays, the original is quoted, and it goes to that message's sender. Then to and subject are optional; to/cc, when given, replace the recipients.",
+        },
       },
-      required: ["to", "subject", "body"],
+      required: ["body"],
     },
   },
   {

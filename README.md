@@ -35,6 +35,8 @@ Both send tools take `images`: a list of local image files (png, jpg, gif or web
 
 `mail_send` takes `attachments`: a list of local file paths of any type, attached as ordinary mail attachments, up to 3 MB in all (Graph refuses a sendMail request much above 4 MB, and base64 grows the bytes by a third; bigger files would need an upload session). A missing file stops the send with nothing sent.
 
+`mail_send` also takes `reply_to`, the id of a message (from `mail_list`), to answer in that message's thread through Graph `/reply`: the subject stays, the original is quoted under the text, and the reply goes to the original sender. `to` and `subject` are then optional; `to` / `cc`, when given, replace the recipients.
+
 ## Install
 
 Needs Node 18 or newer.
